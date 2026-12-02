@@ -53,6 +53,7 @@ const vl_component vl_component_config = {
     COMMAND, JSON
 };
 
+#ifdef VL_SERVER
 static volatile sig_atomic_t stopped;
 
 static void stop_server(int signal_number)
@@ -104,7 +105,7 @@ int main(int argc, char **argv)
         perror("Create server socket (existing paths are not overwritten)");
         return 1;
     }
-    fprintf(stderr, "%s VL server on %s\n", vl_component_config.name, path);
+    fprintf(stderr, "%s VL MOCK server on %s (no hardware calls)\n", vl_component_config.name, path);
     rc = vl_server_loop(fd, &stopped);
     if (rc < 0)
         fprintf(stderr, "Server failed: %s\n", strerror(errno));
@@ -112,3 +113,4 @@ int main(int argc, char **argv)
     unlink(path);
     return rc < 0 ? 1 : 0;
 }
+#endif

@@ -189,8 +189,7 @@ static INT call_GetSNMPEnable(
     return rc;
 }
 /* COMMAND SetSNMPEnable|pvalue */
-static INT call_SetSNMPEnable(
-    const struct api_args *a, char *out, size_t cap)
+static INT call_SetSNMPEnable(const struct api_args *a, char *out, size_t cap)
 {
     CHAR *pvalue = arg(a, "pvalue");
 
@@ -787,8 +786,7 @@ static INT call_GetCPUSpeed(const struct api_args *a, char *out, size_t cap)
 
     rc = platform_hal_GetCPUSpeed(output);
     if (rc == RETURN_OK && output != NULL)
-        //snprintf(out, cap, "value: %s\n", value);
-        snprintf(out, cap, "value: [REDACTED]\n");
+        snprintf(out, cap, "value: %s\n", value);
     return rc;
 }
 /* COMMAND GetPppUserName|?output-pointer */
@@ -836,6 +834,10 @@ static INT call_GetPppPassword(const struct api_args *a, char *out, size_t cap)
     return rc;
 }
 
+
+
+#ifdef FEATURE_RDKB_LED_MANAGER
+
 /* Use LEDMGMT_PARAMS from platform_hal.h; never send pointers over IPC. */
 static INT call_setLed(const struct api_args *a, char *out, size_t cap)
 {
@@ -843,6 +845,7 @@ static INT call_setLed(const struct api_args *a, char *out, size_t cap)
     LEDMGMT_PARAMS pValue = {0};
     INT rc;
     size_t used = 0;
+
     /* Select a local input pointer; no addresses cross IPC. */
     if (mode != NULL) {
         if (strcmp(mode, "NULL") == 0)
@@ -850,26 +853,32 @@ static INT call_setLed(const struct api_args *a, char *out, size_t cap)
         if (strcmp(mode, "BUFFER") != 0)
             return BAD_ARGS;
     }
+
     /* Require representable integers; HAL validates LED semantics. */
     NUM("LedColor", INT_MIN, INT_MAX, color);
     NUM("State", INT_MIN, INT_MAX, state);
     NUM("Interval", INT_MIN, INT_MAX, interval);
+
     pValue.LedColor = (LED_COLOR)color;
     pValue.State = (INT)state;
     pValue.Interval = (INT)interval;
-#ifdef FEATURE_RDKB_LED_MANAGER
     pValue.led_name = arg(a, "led_name");
     pValue.led_param = arg(a, "led_param");
-#endif
+
     rc = platform_hal_setLed(&pValue);
-    if (rc != RETURN_OK) return rc;
+    if (rc != RETURN_OK)
+        return rc;
+
     if (!append_text(out, cap, &used,
                      "LedColor: %d\nState: %d\nInterval: %d\n",
                      (int)pValue.LedColor, pValue.State, pValue.Interval))
         return RETURN_ERR;
+
     return RETURN_OK;
 }
+#endif
 
+#ifdef VTS_PLATFORM_HAS_GET_LED
 static INT call_getLed(const struct api_args *a, char *out, size_t cap)
 {
     const char *mode = arg(a, "output-pointer");
@@ -877,21 +886,29 @@ static INT call_getLed(const struct api_args *a, char *out, size_t cap)
     PLEDMGMT_PARAMS output = &pValue;
     INT rc;
     size_t used = 0;
+
     if (mode != NULL) {
         if (strcmp(mode, "NULL") == 0)
             output = NULL;
         else if (strcmp(mode, "BUFFER") != 0)
             return BAD_ARGS;
     }
+
     rc = platform_hal_getLed(output);
-    if (output == NULL) return rc;
-    if (rc != RETURN_OK) return rc;
+    if (output == NULL)
+        return rc;
+    if (rc != RETURN_OK)
+        return rc;
+
     if (!append_text(out, cap, &used,
                      "LedColor: %d\nState: %d\nInterval: %d\n",
                      (int)pValue.LedColor, pValue.State, pValue.Interval))
         return RETURN_ERR;
+
     return RETURN_OK;
 }
+
+#endif /* FEATURE_RDKB_LED_MANAGER */
 
 /* COMMAND GetWebAccessLevel|userIndex ifIndex ?output-pointer */
 static INT call_GetWebAccessLevel(const struct api_args *a, char *out, size_t cap)
@@ -1011,6 +1028,7 @@ static INT call_getFanSpeed(const struct api_args *a, char *out, size_t cap)
     return RETURN_OK;
 }
 
+#ifdef VTS_PLATFORM_HAS_GET_RPM
 /* COMMAND getRPM|fanIndex */
 static INT call_getRPM(const struct api_args *a, char *out, size_t cap)
 {
@@ -1022,7 +1040,9 @@ static INT call_getRPM(const struct api_args *a, char *out, size_t cap)
         return RETURN_ERR;
     return RETURN_OK;
 }
+#endif /* VTS_PLATFORM_HAS_GET_RPM */
 
+#ifdef VTS_PLATFORM_HAS_GET_ROTOR_LOCK
 /* COMMAND getRotorLock|fanIndex */
 static INT call_getRotorLock(const struct api_args *a, char *out, size_t cap)
 {
@@ -1036,6 +1056,8 @@ static INT call_getRotorLock(const struct api_args *a, char *out, size_t cap)
     return RETURN_OK;
 }
 
+#endif /* VTS_PLATFORM_HAS_GET_ROTOR_LOCK */
+
 /* COMMAND getFanStatus|fanIndex */
 static INT call_getFanStatus(const struct api_args *a, char *out, size_t cap)
 {
@@ -1047,7 +1069,7 @@ static INT call_getFanStatus(const struct api_args *a, char *out, size_t cap)
         return RETURN_ERR;
     return RETURN_OK;
 }
-
+#ifdef VTS_PLATFORM_HAS_SET_FAN_MAX_OVERRIDE
 /* COMMAND setFanMaxOverride|bOverrideFlag fanIndex */
 static INT call_setFanMaxOverride(const struct api_args *a, char *out, size_t cap)
 {
@@ -1058,6 +1080,7 @@ static INT call_setFanMaxOverride(const struct api_args *a, char *out, size_t ca
         (UINT_MAX > LONG_MAX ? LONG_MAX : UINT_MAX), fanIndex);
     return platform_hal_setFanMaxOverride((BOOLEAN)flag, (UINT)fanIndex);
 }
+#endif /* VTS_PLATFORM_HAS_SET_FAN_MAX_OVERRIDE */
 
 #ifdef FEATURE_RDKB_THERMAL_MANAGER
 /* COMMAND setFanSpeed|fanIndex fanSpeed ?output-pointer */
@@ -1257,6 +1280,7 @@ static INT call_SetMACsecEnable(const struct api_args *a, char *out, size_t cap)
     return platform_hal_SetMACsecEnable((INT)ethPort, (BOOLEAN)flag);
 }
 
+#ifdef VTS_PLATFORM_HAS_START_MACSEC
 /* COMMAND StartMACsec|ethPort timeoutSec */
 static INT call_StartMACsec(const struct api_args *a, char *out, size_t cap)
 {
@@ -1267,7 +1291,9 @@ static INT call_StartMACsec(const struct api_args *a, char *out, size_t cap)
     /* Contract: blocking, timeout 0 retries forever on a real HAL. */
     return platform_hal_StartMACsec((INT)ethPort, (INT)timeoutSec);
 }
+#endif /* VTS_PLATFORM_HAS_START_MACSEC */
 
+#ifdef VTS_PLATFORM_HAS_STOP_MACSEC
 /* COMMAND StopMACsec|ethPort */
 static INT call_StopMACsec(const struct api_args *a, char *out, size_t cap)
 {
@@ -1276,7 +1302,9 @@ static INT call_StopMACsec(const struct api_args *a, char *out, size_t cap)
     NUM("ethPort", INT_MIN, INT_MAX, ethPort);
     return platform_hal_StopMACsec((INT)ethPort);
 }
+#endif /* VTS_PLATFORM_HAS_STOP_MACSEC */
 
+#ifdef VTS_PLATFORM_HAS_GET_MEMORY_PATHS
 /* COMMAND GetMemoryPaths|index */
 static INT call_GetMemoryPaths(const struct api_args *a, char *out, size_t cap)
 {
@@ -1311,6 +1339,9 @@ static INT call_GetMemoryPaths(const struct api_args *a, char *out, size_t cap)
     return rc;
 }
 
+#endif /* VTS_PLATFORM_HAS_GET_MEMORY_PATHS */
+
+#ifdef VTS_PLATFORM_HAS_DHCP_OPTIONS
 typedef INT (*dhcp_options_getter)(
     dhcp_opt_list **req_opt_list,
     dhcp_opt_list **send_opt_list);
@@ -1391,7 +1422,9 @@ static INT call_GetDhcpv4_Options(
     return call_empty_dhcp_options(
         a, out, cap, platform_hal_GetDhcpv4_Options);
 }
+#endif
 
+#ifdef VTS_PLATFORM_HAS_SET_LOW_POWER_MODE_STATE
 /* COMMAND SetLowPowerModeState|state */
 static INT call_SetLowPowerModeState(const struct api_args *a, char *out, size_t cap)
 {
@@ -1410,6 +1443,7 @@ static INT call_SetLowPowerModeState(const struct api_args *a, char *out, size_t
     state = (PSM_STATE)value;
     return platform_hal_SetLowPowerModeState(&state);
 }
+#endif /* VTS_PLATFORM_HAS_SET_LOW_POWER_MODE_STATE */
 
 #ifdef FEATURE_RDKB_LED_MANAGER
 /* COMMAND initLed|?output-pointer */
@@ -1454,7 +1488,8 @@ static INT call_setDscp(const struct api_args *a, char *out, size_t cap)
 static INT call_resetDscpCounts(const struct api_args *a, char *out, size_t cap)
 {
     (void)out; (void)cap;
-    NUM("interfaceType", 0, WAN_INTERFACE_MAX, interfaceType);
+    /* HAL headers differ in enum sentinels; the HAL validates supported values. */
+    NUM("interfaceType", 0, INT_MAX, interfaceType);
     return platform_hal_resetDscpCounts((WAN_INTERFACE)interfaceType);
 }
 
@@ -1522,7 +1557,8 @@ static INT call_getDscpClientList(const struct api_args *a, char *out, size_t ca
     struct dscp_page page;
     long elementOffset, elementLimit, clientOffset, clientLimit;
     INT rc;
-    NUM("interfaceType", 0, WAN_INTERFACE_MAX, interfaceType);
+    /* Match setDscp: parse safely without requiring a vendor enum sentinel. */
+    NUM("interfaceType", 0, INT_MAX, interfaceType);
     if (mode && strcmp(mode, "NULL") && strcmp(mode, "BUFFER"))
         return BAD_ARGS;
     if (!page_number(a, "elementOffset", 0, 64, 0, &elementOffset) ||
@@ -1544,6 +1580,7 @@ static INT call_getDscpClientList(const struct api_args *a, char *out, size_t ca
     return rc;
 }
 
+#ifdef VTS_PLATFORM_HAS_QOS_APPLY
 /* A MAC address is exactly six hexadecimal octets separated by colons. */
 static int hex_digit(unsigned char c)
 {
@@ -1609,6 +1646,7 @@ static INT call_qos_apply(const struct api_args *a, char *out, size_t cap)
         return BAD_ARGS;
     return platform_hal_qos_apply(&params);
 }
+#endif /* VTS_PLATFORM_HAS_QOS_APPLY */
 
 /* Register adapters with required keys and ?optional keys. */
 struct api_entry {
@@ -1619,10 +1657,10 @@ struct api_entry {
 static const struct api_entry api_entries[] = {
 #ifdef FEATURE_RDKB_LED_MANAGER
     {"platform_hal_setLed", "?LedColor ?State ?Interval ?pValue ?led_name ?led_param", call_setLed},
-#else
-    {"platform_hal_setLed", "?LedColor ?State ?Interval ?pValue", call_setLed},
 #endif
+#ifdef VTS_PLATFORM_HAS_GET_LED
     {"platform_hal_getLed", "?output-pointer", call_getLed},
+#endif
     {"platform_hal_GetDeviceConfigStatus","?output-pointer",call_GetDeviceConfigStatus},
     {"platform_hal_GetTelnetEnable","?output-pointer",call_GetTelnetEnable},
     {"platform_hal_SetTelnetEnable","flag",call_SetTelnetEnable},
@@ -1669,17 +1707,25 @@ static const struct api_entry api_entries[] = {
     {"platform_hal_GetCPUSpeed","?output-pointer",call_GetCPUSpeed},
     {"platform_hal_GetPppUserName","?output-pointer",call_GetPppUserName},
     {"platform_hal_GetPppPassword","?output-pointer",call_GetPppPassword},
+#ifdef VTS_PLATFORM_HAS_QOS_APPLY
     {"platform_hal_qos_apply", "src_mac ip_version src_ip dest_ip dest_port protocol dscp_value ?src_port ?params", call_qos_apply},
+#endif
     {"platform_hal_GetWebAccessLevel", "userIndex ifIndex ?output-pointer", call_GetWebAccessLevel},
     {"platform_hal_SetWebAccessLevel", "userIndex ifIndex value", call_SetWebAccessLevel},
     {"platform_hal_SetDeviceCodeImageTimeout", "seconds", call_SetDeviceCodeImageTimeout},
     {"platform_hal_GetFirmwareBankInfo", "bankIndex ?output-pointer", call_GetFirmwareBankInfo},
     {"platform_hal_GetInterfaceStats", "?ifname ?output-pointer", call_GetInterfaceStats},
     {"platform_hal_getFanSpeed", "fanIndex", call_getFanSpeed},
+#ifdef VTS_PLATFORM_HAS_GET_RPM
     {"platform_hal_getRPM", "fanIndex", call_getRPM},
+#endif
+#ifdef VTS_PLATFORM_HAS_GET_ROTOR_LOCK
     {"platform_hal_getRotorLock", "fanIndex", call_getRotorLock},
+#endif
     {"platform_hal_getFanStatus", "fanIndex", call_getFanStatus},
+#ifdef VTS_PLATFORM_HAS_SET_FAN_MAX_OVERRIDE
     {"platform_hal_setFanMaxOverride", "bOverrideFlag fanIndex", call_setFanMaxOverride},
+#endif
 #ifdef FEATURE_RDKB_THERMAL_MANAGER
     {"platform_hal_setFanSpeed", "fanIndex fanSpeed ?output-pointer", call_setFanSpeed},
 #endif
@@ -1698,12 +1744,22 @@ static const struct api_entry api_entries[] = {
     {"platform_hal_GetMACsecEnable", "ethPort ?output-pointer", call_GetMACsecEnable},
     {"platform_hal_GetMACsecOperationalStatus", "ethPort ?output-pointer", call_GetMACsecOperationalStatus},
     {"platform_hal_SetMACsecEnable", "ethPort Flag", call_SetMACsecEnable},
+#ifdef VTS_PLATFORM_HAS_START_MACSEC
     {"platform_hal_StartMACsec", "ethPort timeoutSec", call_StartMACsec},
+#endif
+#ifdef VTS_PLATFORM_HAS_STOP_MACSEC
     {"platform_hal_StopMACsec", "ethPort", call_StopMACsec},
+#endif
+#ifdef VTS_PLATFORM_HAS_GET_MEMORY_PATHS
     {"platform_hal_GetMemoryPaths", "index ?output-pointer", call_GetMemoryPaths},
+#endif
+#ifdef VTS_PLATFORM_HAS_DHCP_OPTIONS
     {"platform_hal_GetDhcpv6_Options", "?req-pointer ?send-pointer", call_GetDhcpv6_Options},
     {"platform_hal_GetDhcpv4_Options", "?req-pointer ?send-pointer", call_GetDhcpv4_Options},
+#endif
+#ifdef VTS_PLATFORM_HAS_SET_LOW_POWER_MODE_STATE
     {"platform_hal_SetLowPowerModeState", "state", call_SetLowPowerModeState},
+#endif
 #ifdef FEATURE_RDKB_LED_MANAGER
     {"platform_hal_initLed", "?output-pointer", call_initLed},
 #endif
@@ -2007,6 +2063,7 @@ static int platform_parse_dscp_json(char *json, struct api_args *args)
     }
 }
 
+#ifdef VTS_PLATFORM_HAS_QOS_APPLY
 /* Flat QoS object; src_port is optional, all other fields are required. */
 static int platform_parse_qos_json(char *json, struct api_args *args)
 {
@@ -2062,6 +2119,8 @@ static int platform_parse_qos_json(char *json, struct api_args *args)
     }
 }
 
+#endif /* VTS_PLATFORM_HAS_QOS_APPLY */
+
 /* PUBLIC_INTERFACE */
 platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
                                               size_t cap)
@@ -2075,11 +2134,14 @@ platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
     if (!request || !(json = strchr(request, 10)))
         return invalid_request(response, cap, "missing JSON API envelope");
     *json++ = 0;
+    /* Anchor for the conditional JSON dispatch chain. */
+#ifdef FEATURE_RDKB_LED_MANAGER
     if (!strcmp(request, "platform_hal_setLed")) {
         const char *const keys[] = {"LedColor", "State", "Interval"};
         if (!parse_integer_json(json, &args, keys, 3))
             return invalid_request(response, cap, "expected JSON integer fields LedColor, State, Interval");
         rc = call_setLed(&args, result, sizeof(result));
+#endif
     } else if (!strcmp(request, "platform_hal_SetTelnetEnable")) {
         const char *const keys[] = {"flag"};
         if (!parse_integer_json(json, &args, keys, 1))
@@ -2105,11 +2167,13 @@ platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
         if (!parse_integer_json(json, &args, keys, 1))
             return invalid_request(response, cap, "expected JSON integer field flag");
         rc = call_ClearResetCount(&args, result, sizeof(result));
+#ifdef VTS_PLATFORM_HAS_SET_FAN_MAX_OVERRIDE
     } else if (!strcmp(request, "platform_hal_setFanMaxOverride")) {
         const char *const keys[] = {"bOverrideFlag", "fanIndex"};
         if (!parse_integer_json(json, &args, keys, 2))
             return invalid_request(response, cap, "expected JSON integer fields bOverrideFlag, fanIndex");
         rc = call_setFanMaxOverride(&args, result, sizeof(result));
+#endif /* VTS_PLATFORM_HAS_SET_FAN_MAX_OVERRIDE */
 #ifdef FEATURE_RDKB_THERMAL_MANAGER
     } else if (!strcmp(request, "platform_hal_setFanSpeed")) {
         const char *const keys[] = {"fanIndex", "fanSpeed"};
@@ -2130,6 +2194,7 @@ platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
         if (!parse_integer_json(json, &args, keys, 1))
             return invalid_request(response, cap, "expected JSON integer field interfaceType");
         rc = call_resetDscpCounts(&args, result, sizeof(result));
+#ifdef VTS_PLATFORM_HAS_QOS_APPLY
     } else if (!strcmp(request, "platform_hal_qos_apply")) {
         size_t length = strlen(json);
         if (length >= sizeof(json_scratch))
@@ -2138,26 +2203,33 @@ platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
         if (!platform_parse_qos_json(json_scratch, &args))
             return invalid_request(response, cap, "expected flat QoS JSON fields: string src_mac, src_ip, dest_ip; integer ip_version, dest_port, protocol, dscp_value; optional integer src_port; use --params=NULL for NULL input");
         rc = call_qos_apply(&args, result, sizeof(result));
+#endif /* VTS_PLATFORM_HAS_QOS_APPLY */
     } else if (!strcmp(request, "platform_hal_SetMACsecEnable")) {
         const char *const keys[] = {"ethPort", "Flag"};
         if (!parse_integer_json(json, &args, keys, 2))
             return invalid_request(response, cap, "expected JSON integer fields ethPort, Flag");
         rc = call_SetMACsecEnable(&args, result, sizeof(result));
+#ifdef VTS_PLATFORM_HAS_START_MACSEC
     } else if (!strcmp(request, "platform_hal_StartMACsec")) {
         const char *const keys[] = {"ethPort", "timeoutSec"};
         if (!parse_integer_json(json, &args, keys, 2))
             return invalid_request(response, cap, "expected JSON integer fields ethPort, timeoutSec");
         rc = call_StartMACsec(&args, result, sizeof(result));
+#endif /* VTS_PLATFORM_HAS_START_MACSEC */
+#ifdef VTS_PLATFORM_HAS_STOP_MACSEC
     } else if (!strcmp(request, "platform_hal_StopMACsec")) {
         const char *const keys[] = {"ethPort"};
         if (!parse_integer_json(json, &args, keys, 1))
             return invalid_request(response, cap, "expected JSON integer field ethPort");
         rc = call_StopMACsec(&args, result, sizeof(result));
+#endif /* VTS_PLATFORM_HAS_STOP_MACSEC */
+#ifdef VTS_PLATFORM_HAS_SET_LOW_POWER_MODE_STATE
     } else if (!strcmp(request, "platform_hal_SetLowPowerModeState")) {
         const char *const keys[] = {"state"};
         if (!parse_integer_json(json, &args, keys, 1))
             return invalid_request(response, cap, "expected JSON integer field state");
         rc = call_SetLowPowerModeState(&args, result, sizeof(result));
+#endif /* VTS_PLATFORM_HAS_SET_LOW_POWER_MODE_STATE */
     } else if (!strcmp(request, "platform_hal_SetDeviceCodeImageTimeout")) {
         const char *const keys[] = {"seconds"};
         if (!parse_integer_json(json, &args, keys, 1))
