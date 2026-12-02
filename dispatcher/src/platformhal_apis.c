@@ -787,7 +787,8 @@ static INT call_GetCPUSpeed(const struct api_args *a, char *out, size_t cap)
 
     rc = platform_hal_GetCPUSpeed(output);
     if (rc == RETURN_OK && output != NULL)
-        snprintf(out, cap, "value: %s\n", value);
+        //snprintf(out, cap, "value: %s\n", value);
+        snprintf(out, cap, "value: [REDACTED]\n");
     return rc;
 }
 /* COMMAND GetPppUserName|?output-pointer */
