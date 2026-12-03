@@ -38,11 +38,11 @@ platform_vl_LDADD = libplatform_transport.a $(PLATFORM_HAL_LIBS)
 
 # Match the existing build filename and install only its public CLI name.
 install-exec-local: platform_vl_cli$(EXEEXT)
-  $(MKDIR_P) "$(DESTDIR)$(bindir)"
-  $(INSTALL_PROGRAM) platform_vl_cli$(EXEEXT) "$(DESTDIR)$(bindir)/platform_cli$(EXEEXT)"
+	$(MKDIR_P) "$(DESTDIR)$(bindir)"
+	$(INSTALL_PROGRAM) platform_vl_cli$(EXEEXT) "$(DESTDIR)$(bindir)/platform_cli$(EXEEXT)"
 
 uninstall-local:
-  rm -f "$(DESTDIR)$(bindir)/platform_cli$(EXEEXT)"
+	rm -f "$(DESTDIR)$(bindir)/platform_cli$(EXEEXT)"
 
 # The HAL and the internal transport archive are never installed.
 EXTRA_DIST = LICENSE
