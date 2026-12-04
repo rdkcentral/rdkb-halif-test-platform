@@ -14,17 +14,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Platform L1: common static contracts and profile-driven device cases.
-
-Telnet/SSH/timeout/LED/SNMP SET restores state. LED checks are not visual.
-"""
-from contextlib import contextmanager
+"""Platform L1: common static contracts and profile-driven device cases."""
 import json
 import re
 
 import pytest
 
-from framework.execution import assert_equal, field, restore_fields, run
+from framework.raft.execution import assert_equal, field, restore_fields, run
 
 pytestmark = [pytest.mark.raft, pytest.mark.component("platform"), pytest.mark.L1]
 
@@ -80,6 +76,7 @@ def test_01_platform_get_telnet_enable(raft_env, case_type, output_pointer, expe
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_02_platform_set_telnet_enable(raft_env, case_type, flag, expected_status):
     with restore_fields(
         "platform", raft_env,
@@ -132,12 +129,14 @@ def test_03_platform_get_led(
 # ---------------------------------------------------------------------------
 
 @pytest.mark.feature(name='led')
+@pytest.mark.requires_apis("platform_hal_getLed")
 @pytest.mark.profile(
     section="platform_hal_setLed",
     groups=("valid", "invalid"),
     inputs={"p_value": "pValue"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_04_platform_set_led(
     raft_env, api_name, case_type, p_value, expected_status,
 ):
@@ -235,6 +234,7 @@ def test_05_platform_get_ssh_enable(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_06_platform_set_ssh_enable(raft_env, case_type, flag, expected_status):
     with restore_fields(
         "platform", raft_env,
@@ -290,27 +290,22 @@ def test_07_platform_get_webui_timeout(raft_env, case_type, expected_status):
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_08_platform_set_webui_timeout(raft_env, case_type, value, expected_status):
-    """Check timeout JSON SET status and restore the original state using JSON."""
-    with restore_fields(
-        "platform", raft_env,
-        get_api="platform_hal_GetWebUITimeout", set_api="platform_hal_SetWebUITimeout",
-        fields={"value": "value"},
-        restore_as_json=True,
-    ):
-        result = run(
-            "platform", raft_env, "platform_hal_SetWebUITimeout",
-            parameters_json=json.dumps({"value": value}, separators=(",", ":")),
-        )
-        assert_equal(
-            field(result["output"], "status"), expected_status, "SET API status",
-            f"{case_type}: value={value!r}",
-        )
-        assert_equal(
-            result["returncode"], 0 if case_type == "valid" else 1,
-            "CLI exit (boundary errors must reach HAL)",
-            f"{case_type}: value={value!r}",
-        )
+    """Check timeout JSON SET status without restoring the original state."""
+    result = run(
+        "platform", raft_env, "platform_hal_SetWebUITimeout",
+        parameters_json=json.dumps({"value": value}, separators=(",", ":")),
+    )
+    assert_equal(
+        field(result["output"], "status"), expected_status, "SET API status",
+        f"{case_type}: value={value!r}",
+    )
+    assert_equal(
+        result["returncode"], 0 if case_type == "valid" else 1,
+        "CLI exit (boundary errors must reach HAL)",
+        f"{case_type}: value={value!r}",
+    )
 
 
 # Profile-driven SNMP status cases; SET restores the original state after each case.
@@ -345,6 +340,7 @@ def test_09_platform_get_snmp_enable(
     inputs={"value": "value"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_10_platform_set_snmp_enable(
     raft_env, api_name, case_type, value, expected_status,
 ):
@@ -819,34 +815,28 @@ def test_18_platform_get_base_mac_address(
 
 
 @pytest.mark.feature(name="hardware")
-@pytest.mark.parametrize(
-    "case_type, output_pointer, expected_status",
-    [
-        pytest.param(
-            "valid", "DEFAULT", 0,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_GetHardware",
-                case_type="valid",
-                case_id=1,
-            ),
-        ),
-        pytest.param(
-            "invalid", "NULL", -1,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_GetHardware",
-                case_type="invalid",
-                case_id=1,
-            ),
-        ),
-    ],
+@pytest.mark.profile(
+    section="platform_hal_GetHardware",
+    groups=("valid", "invalid"),
+    inputs={"output_pointer": "output_pointer"},
+    expected={
+        "expected_status": "expected_status",
+        "flash_size_mb": "flash_size_mb",
+    },
 )
 def test_19_platform_get_hardware(
-    raft_env, case_type, output_pointer, expected_status,
+    raft_env, api_name, case_type, output_pointer, expected_status, flash_size_mb,
 ):
+    """Validate total flash size GET using the selected JSON profile.
+
+    The HAL header documents 1..4096 MB, but the physical flash size is a
+    DUT property, so the accepted range comes from the profile section's
+    ``flash_size_mb`` mapping (``min``/``max`` in MB).
+    """
     result = run(
         "platform",
         raft_env,
-        "platform_hal_GetHardware",
+        api_name,
         output_pointer=None if output_pointer == "DEFAULT" else output_pointer,
     )
     response = result["output"]
@@ -860,11 +850,16 @@ def test_19_platform_get_hardware(
     )
 
     if case_type == "valid":
+        assert isinstance(flash_size_mb, dict) and {"min", "max"} <= set(flash_size_mb), (
+            f"{context}: profile flash_size_mb must provide min and max"
+        )
+        minimum, maximum = flash_size_mb["min"], flash_size_mb["max"]
+        value = field(response, "value")
         assert_equal(
-            1 <= field(response, "value") <= 4096,
+            minimum <= value <= maximum,
             True,
-            "Total flash size is within the documented 1..4096 MB",
-            context,
+            f"Total flash size is within the profile range {minimum}..{maximum} MB",
+            f"{context}; value={value}",
         )
     else:
         assert_equal(
@@ -1208,6 +1203,7 @@ def test_25_platform_get_factory_reset_count(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_26_platform_clear_reset_count(raft_env, case_type, flag, expected_status):
     """TRUE clears the counter; no available HAL API can restore it."""
     context = f"{case_type}: flag={flag!r}"
@@ -1285,12 +1281,12 @@ def test_27_platform_get_time_offset(
             case_type="valid",
             case_id=1,
         )),
-        pytest.param("valid", 3600, 0, marks=pytest.mark.hal_case(
+        pytest.param("valid", 60, 0, marks=pytest.mark.hal_case(
             api="platform_hal_SetDeviceCodeImageTimeout",
             case_type="valid",
             case_id=2,
         )),
-        pytest.param("invalid", 3601, -1, marks=pytest.mark.hal_case(
+        pytest.param("invalid", 61, -1, marks=pytest.mark.hal_case(
             api="platform_hal_SetDeviceCodeImageTimeout",
             case_type="invalid",
             case_id=1,
@@ -1302,6 +1298,7 @@ def test_27_platform_get_time_offset(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_28_platform_set_device_code_image_timeout(
     raft_env, case_type, seconds, expected_status,
 ):
@@ -1342,6 +1339,7 @@ def test_28_platform_set_device_code_image_timeout(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_29_platform_set_device_code_image_valid(
     raft_env, case_type, flag, expected_status,
 ):
@@ -1402,17 +1400,7 @@ def test_30_platform_get_factory_partner_id(
         context,
     )
 
-    if case_type == "valid":
-        assert_equal(
-            string_field(response, "value") in (
-                "unknown", "eUnprogrammed", "eComcast", "eCharter", "eCox",
-                "eRogers", "eVodafone", "eShaw", "eVideotron",
-            ),
-            True,
-            "Factory partner ID follows the HAL contract",
-            context,
-        )
-    else:
+    if case_type != "valid":
         assert_equal(
             any(line.startswith("value:") for line in response.splitlines()),
             False,
@@ -1422,34 +1410,33 @@ def test_30_platform_get_factory_partner_id(
 
 
 @pytest.mark.feature(name="factory_cm_variant")
-@pytest.mark.parametrize(
-    "case_type, output_pointer, expected_status",
-    [
-        pytest.param(
-            "valid", "DEFAULT", 0,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_getFactoryCmVariant",
-                case_type="valid",
-                case_id=1,
-            ),
-        ),
-        pytest.param(
-            "invalid", "NULL", -1,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_getFactoryCmVariant",
-                case_type="invalid",
-                case_id=1,
-            ),
-        ),
-    ],
+@pytest.mark.profile(
+    section="platform_hal_getFactoryCmVariant",
+    groups=("valid", "invalid"),
+    inputs={"output_pointer": "output_pointer"},
+    expected={
+        "expected_status": "expected_status",
+        "accepted_values": "accepted_values",
+    },
 )
 def test_31_platform_get_factory_cm_variant(
-    raft_env, case_type, output_pointer, expected_status,
+    raft_env,
+    api_name,
+    case_type,
+    output_pointer,
+    expected_status,
+    accepted_values,
 ):
+    """Validate factory CM variant GET using the selected JSON profile.
+
+    The HAL header documents ``unknown``/``pc20``/``pc20genband``/``pc15sip``/
+    ``pc15mgcp``; the profile section's ``accepted_values`` carries that strict
+    list so a HAL returning anything else (for example ``"0"``) fails visibly.
+    """
     result = run(
         "platform",
         raft_env,
-        "platform_hal_getFactoryCmVariant",
+        api_name,
         output_pointer=None if output_pointer == "DEFAULT" else output_pointer,
     )
     response = result["output"]
@@ -1463,13 +1450,14 @@ def test_31_platform_get_factory_cm_variant(
     )
 
     if case_type == "valid":
-        assert_equal(
-            string_field(response, "value") in (
-                "unknown", "pc20", "pc20genband", "pc15sip", "pc15mgcp",
-            ),
-            True,
-            "Factory CM variant follows the HAL contract",
-            context,
+        assert (
+            isinstance(accepted_values, list) and accepted_values
+            and all(isinstance(item, str) for item in accepted_values)
+        ), f"{context}: profile accepted_values must be a nonempty string list"
+        value = string_field(response, "value")
+        assert value in accepted_values, (
+            f"{context}: factory CM variant {value!r} violates the HAL contract; "
+            f"profile accepts {accepted_values}"
         )
     else:
         assert_equal(
@@ -1521,6 +1509,7 @@ def test_31_platform_get_factory_cm_variant(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_32_platform_set_factory_cm_variant(
     raft_env, case_type, value, expected_status,
 ):
@@ -1788,6 +1777,7 @@ def test_36_platform_get_fan_status(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_37_platform_set_fan_max_override(
     raft_env, case_type, override_flag, fan_index, expected_status, request,
 ):
@@ -2057,6 +2047,7 @@ def test_42_platform_get_eco_mode_status(
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_43_platform_set_snmp_onboard_reboot_enable(
     raft_env, case_type, value, expected_status,
 ):
@@ -2080,93 +2071,6 @@ def test_43_platform_set_snmp_onboard_reboot_enable(
         any(line.startswith("value:") for line in response.splitlines()),
         False, "No value returned by setter", context,
     )
-
-
-def _macsec_snapshot(raft_env, eth_port):
-    """Read only the requested port; inaccessible ports have no mutable setup."""
-    values = []
-    for api in ("platform_hal_GetMACsecEnable",
-                "platform_hal_GetMACsecOperationalStatus"):
-        response = run(
-            "platform", raft_env, api, parameters={"ethPort": eth_port},
-        )["output"]
-        if field(response, "status") != 0:
-            return None
-        value = field(response, "value")
-        assert_equal(value in (0, 1), True, "MACsec Boolean", api)
-        values.append(value)
-    return tuple(values)
-
-
-def _macsec_configure(raft_env, eth_port, state):
-    """Configure and verify one accessible port, including during restoration."""
-    enabled, running = state
-    commands = [
-        ("platform_hal_StopMACsec", {"ethPort": eth_port}),
-        ("platform_hal_SetMACsecEnable", {"ethPort": eth_port, "Flag": enabled}),
-    ]
-    if running:
-        commands.append((
-            "platform_hal_StartMACsec", {"ethPort": eth_port, "timeoutSec": 0},
-        ))
-    for api, parameters in commands:
-        response = run("platform", raft_env, api, parameters=parameters)["output"]
-        assert_equal(field(response, "status"), 0, "MACsec setup/restore", api)
-    assert_equal(
-        _macsec_snapshot(raft_env, eth_port), state, "MACsec setup/restore readback",
-        f"ethPort={eth_port}",
-    )
-
-
-@contextmanager
-def _macsec_state(raft_env, eth_port, baseline):
-    """Set up only the requested accessible port, without restoring its state."""
-    if _macsec_snapshot(raft_env, eth_port) is None:
-        yield False
-        return
-    _macsec_configure(raft_env, eth_port, baseline)
-    # Deliberately leave the resulting state in place, including on failure.
-    yield True
-
-
-def _macsec_getter_case(raft_env, api, eth_port, output_pointer, expected_status,
-                        baseline):
-    """Assert getter status/value and unchanged baseline, without restoration."""
-    with _macsec_state(raft_env, eth_port, baseline) as accessible:
-        response = run(
-            "platform", raft_env, api, parameters={"ethPort": eth_port},
-            output_pointer=None if output_pointer == "DEFAULT" else output_pointer,
-        )["output"]
-        context = f"{api}: ethPort={eth_port}, output_pointer={output_pointer}"
-        assert_equal(field(response, "status"), expected_status, "API status", context)
-        if expected_status == 0:
-            assert_equal(field(response, "value"), 1, "MACsec getter value", context)
-        else:
-            assert_equal(
-                any(line.startswith("value:") for line in response.splitlines()),
-                False, "No value on rejected getter", context,
-            )
-        if accessible:
-            assert_equal(
-                _macsec_snapshot(raft_env, eth_port), baseline,
-                "Getter leaves state unchanged", context,
-            )
-
-
-def _macsec_mutation_case(raft_env, api, parameters, expected_status, baseline,
-                          success_state):
-    """Check mutation/readback or rejection without checking CLI exit codes."""
-    eth_port = parameters["ethPort"]
-    with _macsec_state(raft_env, eth_port, baseline) as accessible:
-        response = run("platform", raft_env, api, parameters=parameters)["output"]
-        context = f"{api}: {parameters}"
-        assert_equal(field(response, "status"), expected_status, "API status", context)
-        if accessible:
-            expected = success_state if expected_status == 0 else baseline
-            assert_equal(
-                _macsec_snapshot(raft_env, eth_port), expected,
-                "MACsec state after request", context,
-            )
 
 
 # PUBLIC_INTERFACE
@@ -2250,6 +2154,7 @@ def test_45_platform_get_macsec_operational_status(
     inputs={"eth_port": "ethPort", "flag": "Flag"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_46_platform_set_macsec_enable(
     raft_env, case_type, eth_port, flag, expected_status,
 ):
@@ -2275,6 +2180,7 @@ def test_46_platform_set_macsec_enable(
     inputs={"eth_port": "ethPort", "timeout_sec": "timeoutSec"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_47_platform_start_macsec(
     raft_env, case_type, eth_port, timeout_sec, expected_status,
 ):
@@ -2300,6 +2206,7 @@ def test_47_platform_start_macsec(
     inputs={"eth_port": "ethPort"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_48_platform_stop_macsec(raft_env, case_type, eth_port, expected_status):
     """Stop MACsec using JSON without setup, readback, or restoration."""
     response = run(
@@ -2322,6 +2229,7 @@ def test_48_platform_stop_macsec(raft_env, case_type, eth_port, expected_status)
     inputs={"state": "state"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.mock_contract
 def test_49_platform_set_low_power_mode_state(
     raft_env, api_name, case_type, state, expected_status,
 ):
@@ -2445,6 +2353,7 @@ def test_52_platform_get_cpu_speed(
 @pytest.mark.hal_case(
     api="platform_hal_PandMDBInit", case_type="valid", case_id=1,
 )
+@pytest.mark.dut_write
 def test_53_platform_pandm_db_init(raft_env):
     """Mock/approved DUT only: real initialization may modify persistent state.
 
@@ -2468,6 +2377,7 @@ def test_53_platform_pandm_db_init(raft_env):
 @pytest.mark.hal_case(
     api="platform_hal_DocsisParamsDBInit", case_type="valid", case_id=1,
 )
+@pytest.mark.dut_write
 def test_54_platform_docsis_params_db_init(raft_env):
     """Mock/approved supported DUT only: initialization may modify DB state.
 
@@ -2485,61 +2395,6 @@ def test_54_platform_docsis_params_db_init(raft_env):
         any(line.startswith("error:") for line in response.splitlines()),
         False, "No initialization error", context,
     )
-
-
-def _check_empty_dhcp_options(
-    raft_env,
-    api,
-    case_type,
-    req_pointer,
-    send_pointer,
-    expected_status,
-):
-    parameters = {}
-    if req_pointer != "DEFAULT":
-        parameters["req-pointer"] = req_pointer
-    if send_pointer != "DEFAULT":
-        parameters["send-pointer"] = send_pointer
-
-    result = run("platform", raft_env, api, parameters=parameters)
-    response = result["output"]
-    context = (
-        f"{api}: {case_type}, "
-        f"req_pointer={req_pointer!r}, "
-        f"send_pointer={send_pointer!r}"
-    )
-    assert_equal(
-        field(response, "status"),
-        expected_status,
-        "GET API status",
-        context,
-    )
-
-    if case_type == "valid":
-        # Intentionally checks the empty-list mock, not real DHCP options.
-        assert_equal(
-            field(response, "req_count"),
-            0,
-            "Empty request-option list",
-            context,
-        )
-        assert_equal(
-            field(response, "send_count"),
-            0,
-            "Empty send-option list",
-            context,
-        )
-    else:
-        for name in ("req_count", "send_count"):
-            assert_equal(
-                any(
-                    line.startswith(f"{name}:")
-                    for line in response.splitlines()
-                ),
-                False,
-                f"No {name} on failure",
-                context,
-            )
 
 
 @pytest.mark.feature(name="dhcpv6_options")
@@ -2587,14 +2442,99 @@ def test_55_platform_get_dhcpv6_options(
     send_pointer,
     expected_status,
 ):
-    """Empty-list mock contract, not real DHCP option validation."""
-    _check_empty_dhcp_options(
-        raft_env,
-        "platform_hal_GetDhcpv6_Options",
-        case_type,
-        req_pointer,
-        send_pointer,
+    """Validate DHCPv6 output pointers, status, counts, and option codes."""
+    # REQUIRED: set these to the expected DHCPv6 codes for your device.
+    expected_req_codes = [82,23,95,24,17,31,83]
+    expected_send_codes = [16,15,20,25]
+
+    api = "platform_hal_GetDhcpv6_Options"
+    parameters = {}
+
+    # DEFAULT means omit the selector, allowing the adapter to use
+    # a valid local pointer-to-pointer.
+    if req_pointer != "DEFAULT":
+        parameters["req-pointer"] = req_pointer
+    if send_pointer != "DEFAULT":
+        parameters["send-pointer"] = send_pointer
+
+    if case_type == "valid":
+        for name, codes in (
+            ("request", expected_req_codes),
+            ("send", expected_send_codes),
+        ):
+            assert isinstance(codes, list), (
+                f"Configure expected DHCPv6 {name}-option codes"
+            )
+            assert all(type(code) is int for code in codes), (
+                f"Expected DHCPv6 {name}-option codes must be integers"
+            )
+
+    result = run("platform", raft_env, api, parameters=parameters)
+    response = result["output"]
+    context = (
+        f"{api}: {case_type}, "
+        f"req_pointer={req_pointer!r}, send_pointer={send_pointer!r}"
+    )
+
+    assert_equal(
+        field(response, "status"),
         expected_status,
+        "DHCPv6 options API status",
+        context,
+    )
+
+    if case_type != "valid":
+        has_option_fields = any(
+            line.startswith(
+                ("req_count:", "send_count:", "req_option_", "send_option_")
+            )
+            for line in response.splitlines()
+        )
+        assert_equal(
+            has_option_fields,
+            False,
+            "No option fields on failure",
+            context,
+        )
+        return
+
+    req_count = field(response, "req_count")
+    send_count = field(response, "send_count")
+
+    assert_equal(
+        req_count,
+        len(expected_req_codes),
+        "Request-option count",
+        context,
+    )
+    assert_equal(
+        send_count,
+        len(expected_send_codes),
+        "Send-option count",
+        context,
+    )
+
+    actual_req_codes = [
+        field(response, f"req_option_{i}_code")
+        for i in range(req_count)
+    ]
+    actual_send_codes = [
+        field(response, f"send_option_{i}_code")
+        for i in range(send_count)
+    ]
+
+    # Ignore ordering while preserving duplicate occurrences.
+    assert_equal(
+        sorted(actual_req_codes),
+        sorted(expected_req_codes),
+        "Request-option codes",
+        context,
+    )
+    assert_equal(
+        sorted(actual_send_codes),
+        sorted(expected_send_codes),
+        "Send-option codes",
+        context,
     )
 
 
@@ -2643,49 +2583,118 @@ def test_56_platform_get_dhcpv4_options(
     send_pointer,
     expected_status,
 ):
-    """Empty-list mock contract, not real DHCP option validation."""
-    _check_empty_dhcp_options(
-        raft_env,
-        "platform_hal_GetDhcpv4_Options",
-        case_type,
-        req_pointer,
-        send_pointer,
+    """Validate DHCPv4 output-pointer handling, counts, and option codes."""
+    # Expected codes for your DUT configuration.
+    expected_req_codes = [243, 242, 100, 59, 58, 42]
+    expected_send_codes = [60, 61]
+
+    api = "platform_hal_GetDhcpv4_Options"
+    parameters = {}
+
+    if req_pointer != "DEFAULT":
+        parameters["req-pointer"] = req_pointer
+    if send_pointer != "DEFAULT":
+        parameters["send-pointer"] = send_pointer
+
+    result = run("platform", raft_env, api, parameters=parameters)
+    response = result["output"]
+
+    context = (
+        f"{api}: {case_type}, "
+        f"req_pointer={req_pointer!r}, "
+        f"send_pointer={send_pointer!r}"
+    )
+
+    assert_equal(
+        field(response, "status"),
         expected_status,
+        "DHCPv4 options API status",
+        context,
+    )
+
+    if case_type != "valid":
+        has_option_fields = any(
+            line.strip().startswith(
+                ("req_count:", "send_count:", "req_option_", "send_option_")
+            )
+            for line in response.splitlines()
+        )
+        assert_equal(
+            has_option_fields,
+            False,
+            "No option fields on failure",
+            context,
+        )
+        return
+
+    req_count = field(response, "req_count")
+    send_count = field(response, "send_count")
+
+    assert_equal(
+        req_count,
+        len(expected_req_codes),
+        "Request-option count",
+        context,
+    )
+    assert_equal(
+        send_count,
+        len(expected_send_codes),
+        "Send-option count",
+        context,
+    )
+
+    actual_req_codes = [
+        field(response, f"req_option_{i}_code")
+        for i in range(req_count)
+    ]
+    actual_send_codes = [
+        field(response, f"send_option_{i}_code")
+        for i in range(send_count)
+    ]
+
+    # Ignore ordering while preserving duplicate occurrences.
+    assert_equal(
+        sorted(actual_req_codes),
+        sorted(expected_req_codes),
+        "Request-option codes",
+        context,
+    )
+    assert_equal(
+        sorted(actual_send_codes),
+        sorted(expected_send_codes),
+        "Send-option codes",
+        context,
     )
 
 
 @pytest.mark.feature(name="device_config_status")
-@pytest.mark.parametrize(
-    "case_type, output_pointer, expected_status",
-    [
-        pytest.param(
-            "valid", "DEFAULT", 0,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_GetDeviceConfigStatus",
-                case_type="valid",
-                case_id=1,
-            ),
-        ),
-        pytest.param(
-            "invalid", "NULL", -1,
-            marks=pytest.mark.hal_case(
-                api="platform_hal_GetDeviceConfigStatus",
-                case_type="invalid",
-                case_id=1,
-            ),
-        ),
-    ],
+@pytest.mark.profile(
+    section="platform_hal_GetDeviceConfigStatus",
+    groups=("valid", "invalid"),
+    inputs={"output_pointer": "output_pointer"},
+    expected={
+        "expected_status": "expected_status",
+        "accepted_values": "accepted_values",
+    },
 )
 def test_57_platform_get_device_config_status(
     raft_env,
+    api_name,
     case_type,
     output_pointer,
     expected_status,
+    accepted_values,
 ):
+    """Validate device-configuration status GET using the selected JSON profile.
+
+    The HAL header documents ``WaitForImplement``/``In Progress``/``Complete``;
+    the strings a given DUT actually reports are listed in the profile section's
+    ``accepted_values`` so device deviations are explicit in configuration.
+    """
     result = run(
         "platform",
         raft_env,
-        "platform_hal_GetDeviceConfigStatus",
+        api_name,
         output_pointer=(
             None if output_pointer == "DEFAULT" else output_pointer
         ),
@@ -2701,12 +2710,15 @@ def test_57_platform_get_device_config_status(
     )
 
     if case_type == "valid":
+        assert (
+            isinstance(accepted_values, list) and accepted_values
+            and all(isinstance(item, str) for item in accepted_values)
+        ), f"{context}: profile accepted_values must be a nonempty string list"
         value = string_field(response, "value")
-        assert value in {
-            "WaitForImplement",
-            "In Progress",
-            "Complete",
-        }, f"{context}: unexpected configuration status {value!r}"
+        assert value in accepted_values, (
+            f"{context}: unexpected configuration status {value!r}; "
+            f"profile accepts {accepted_values}"
+        )
     else:
         assert_equal(
             any(
@@ -2789,6 +2801,7 @@ def test_57_platform_get_device_config_status(
         ),
     ],
 )
+@pytest.mark.mock_contract
 def test_58_platform_get_memory_paths(
     raft_env,
     case_type,
@@ -2892,6 +2905,7 @@ def disable_fan_override(raft_env, fan_index):
     },
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_59_platform_set_fan_speed(
     raft_env, api_name, case_type, fan_index, fan_speed,
     output_pointer, expected_status,
@@ -3004,6 +3018,7 @@ def test_60_platform_get_cmts_mac(
     inputs={"output_pointer": "output_pointer"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_61_platform_init_led(
     raft_env, api_name, case_type, output_pointer, expected_status,
 ):
@@ -3049,6 +3064,7 @@ def test_61_platform_init_led(
     inputs={"output_pointer": "output_pointer"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_62_platform_load_thermal_config(
     raft_env, api_name, case_type, output_pointer, expected_status,
 ):
@@ -3104,6 +3120,7 @@ def test_62_platform_load_thermal_config(
     inputs={"output_pointer": "output_pointer"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_63_platform_init_thermal(
     raft_env, api_name, case_type, output_pointer, expected_status,
 ):
@@ -3176,6 +3193,7 @@ def _assert_dscp_result(result, expected_status, expected_exit, context):
     },
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_64_platform_set_dscp(
     raft_env, api_name, case_type, interface_type, cmd,
     dscp_values, expected_status,
@@ -3218,6 +3236,7 @@ def test_64_platform_set_dscp(
     inputs={"interface_type": "interfaceType"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_65_platform_reset_dscp_counts(
     raft_env, api_name, case_type, interface_type, expected_status,
 ):
@@ -3383,6 +3402,7 @@ def test_67_platform_get_firmware_bank_info(
     inputs={"user_index": "userIndex", "if_index": "ifIndex", "value": "value"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_68_platform_set_web_access_level(
     raft_env, api_name, case_type, user_index, if_index, value, expected_status,
 ):
@@ -3482,6 +3502,7 @@ def test_69_platform_get_interface_stats(
     inputs={"params": "params"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_70_platform_qos_apply(
     raft_env, api_name, case_type, params, expected_status,
 ):

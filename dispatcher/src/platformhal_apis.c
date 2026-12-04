@@ -1342,19 +1342,19 @@ static INT call_GetMemoryPaths(const struct api_args *a, char *out, size_t cap)
 #endif /* VTS_PLATFORM_HAS_GET_MEMORY_PATHS */
 
 #ifdef VTS_PLATFORM_HAS_DHCP_OPTIONS
-typedef INT (*dhcp_options_getter)(
-    dhcp_opt_list **req_opt_list,
-    dhcp_opt_list **send_opt_list);
-
-/*
- * EMPTY-LIST MOCK ONLY. Populated vendor lists require type-aware
- * serialization and their documented cleanup mechanism.
- */
-static INT call_empty_dhcp_options(
-    const struct api_args *a,
+/* Shared dhcp_opt_list serializer, defined below. */
+static int append_dhcpv4_options(
     char *out,
     size_t cap,
-    dhcp_options_getter getter)
+    size_t *used,
+    const char *prefix,
+    const dhcp_opt_list *node);
+
+/* COMMAND GetDhcpv6_Options|?req-pointer ?send-pointer */
+static INT call_GetDhcpv6_Options(
+    const struct api_args *a,
+    char *out,
+    size_t cap)
 {
     const char *req_mode = arg(a, "req-pointer");
     const char *send_mode = arg(a, "send-pointer");
@@ -1364,6 +1364,10 @@ static INT call_empty_dhcp_options(
     dhcp_opt_list **send_output = &send_list;
     INT rc;
     size_t used = 0;
+
+    if (out == NULL || cap == 0)
+        return RETURN_ERR;
+    out[0] = '\0';
 
     /* Omitted or BUFFER selects a valid local pointer-to-pointer. */
     if (req_mode != NULL) {
@@ -1380,37 +1384,57 @@ static INT call_empty_dhcp_options(
             return BAD_ARGS;
     }
 
-    rc = getter(req_output, send_output);
+    rc = platform_hal_GetDhcpv6_Options(req_output, send_output);
     if (rc != RETURN_OK)
-        return rc;
+        goto cleanup;
 
+    /* Preserve HAL status and omit list fields for NULL-pointer cases. */
     if (req_output == NULL || send_output == NULL)
-        return rc;
+        goto cleanup;
 
+    if (!append_dhcpv4_options(out, cap, &used, "req", req_list) ||
+        !append_dhcpv4_options(out, cap, &used, "send", send_list)) {
+        out[0] = '\0';
+        rc = RETURN_ERR;
+    }
+
+cleanup:
     /*
-     * These mocks always return NULL lists and allocate nothing.
-     * Do not reuse this adapter for populated vendor lists.
+     * Match the DHCPv4 adapter's ownership assumption: do not free
+     * borrowed lists. If the HAL transfers ownership, integrate its
+     * documented release procedure here on all paths.
      */
-    if (req_list != NULL || send_list != NULL)
-        return RETURN_ERR;
-
-    if (!append_text(
-            out, cap, &used,
-            "req_count: 0\n"
-            "send_count: 0\n"))
-        return RETURN_ERR;
-
-    return RETURN_OK;
+    return rc;
 }
 
-/* COMMAND GetDhcpv6_Options|?req-pointer ?send-pointer */
-static INT call_GetDhcpv6_Options(
-    const struct api_args *a,
+/* Adapter safety limit, not a HAL contract requirement. */
+#define DHCPV4_OPTION_NODE_LIMIT 256U
+
+/* HAL nodes must remain valid and stable throughout serialization. */
+static int append_dhcpv4_options(
     char *out,
-    size_t cap)
+    size_t cap,
+    size_t *used,
+    const char *prefix,
+    const dhcp_opt_list *node)
 {
-    return call_empty_dhcp_options(
-        a, out, cap, platform_hal_GetDhcpv6_Options);
+    size_t count = 0;
+
+    while (node != NULL) {
+        /* Bounded traversal also prevents infinite loops on cycles. */
+        if (count >= DHCPV4_OPTION_NODE_LIMIT)
+            return 0;
+        if (!append_text(
+                out, cap, used,
+                "%s_option_%zu_code: %d\n",
+                prefix, count, node->dhcp_opt))
+            return 0;
+        ++count;
+        node = node->next;
+    }
+
+    return append_text(
+        out, cap, used, "%s_count: %zu\n", prefix, count);
 }
 
 /* COMMAND GetDhcpv4_Options|?req-pointer ?send-pointer */
@@ -1419,8 +1443,52 @@ static INT call_GetDhcpv4_Options(
     char *out,
     size_t cap)
 {
-    return call_empty_dhcp_options(
-        a, out, cap, platform_hal_GetDhcpv4_Options);
+    const char *req_mode = arg(a, "req-pointer");
+    const char *send_mode = arg(a, "send-pointer");
+    dhcp_opt_list *req_list = NULL;
+    dhcp_opt_list *send_list = NULL;
+    dhcp_opt_list **req_output = &req_list;
+    dhcp_opt_list **send_output = &send_list;
+    size_t used = 0;
+    INT rc;
+
+    if (out == NULL || cap == 0)
+        return RETURN_ERR;
+    out[0] = '\0';
+
+    if (req_mode != NULL) {
+        if (strcmp(req_mode, "NULL") == 0)
+            req_output = NULL;
+        else if (strcmp(req_mode, "BUFFER") != 0)
+            return BAD_ARGS;
+    }
+    if (send_mode != NULL) {
+        if (strcmp(send_mode, "NULL") == 0)
+            send_output = NULL;
+        else if (strcmp(send_mode, "BUFFER") != 0)
+            return BAD_ARGS;
+    }
+
+    rc = platform_hal_GetDhcpv4_Options(req_output, send_output);
+    if (rc != RETURN_OK)
+        goto cleanup;
+    /* Preserve HAL status and omit list fields for NULL-pointer cases. */
+    if (req_output == NULL || send_output == NULL)
+        goto cleanup;
+
+    if (!append_dhcpv4_options(out, cap, &used, "req", req_list) ||
+        !append_dhcpv4_options(out, cap, &used, "send", send_list)) {
+        out[0] = '\0';
+        rc = RETURN_ERR;
+    }
+
+cleanup:
+    /*
+     * Borrowed lists must not be freed. If the HAL transfers ownership,
+     * integrate its documented release procedure here on all paths.
+     * The supplied header does not define ownership or a release API.
+     */
+    return rc;
 }
 #endif
 
@@ -2273,3 +2341,4 @@ platform_vl_status_t platformhal_dispatch_json(char *request, char *response,
     }
     return format_api_result(rc, result, response, cap);
 }
+
