@@ -15,8 +15,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-deviceConfig:
-  cpe1:
-    platform: "rdkb"
-    model: "Local Linux PC"
-    prompt: "RAFT_COMMAND> "
+"""Platform component registration for the shared controller.
+
+Discovered by ``framework.core.configuration.create_settings`` from the file name.
+Defaults (``/usr/bin/platform_cli``, ``/usr/bin/platform_vl``,
+``/tmp/platform_vl-run.sock``, ``configs/platform_hal.json``) and the
+``PLATFORM_VL_*`` overrides come from ``make_component``.
+"""
+from framework.core.configuration import make_component
+
+
+def create_component(controller_root):
+    """Entry point used by the framework to build the component registry."""
+    return make_component(
+        "platform", controller_root,
+        selector="--platform-api", magic=0x50564C31,
+        readiness_api="platform_hal_GetModelName",
+    )

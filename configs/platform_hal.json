@@ -37,9 +37,9 @@
     "columns": ["ifname", "output_pointer"],
     "valid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ifname": "eth0", "output_pointer": "DEFAULT"}},
-        {"Case_ID": 2, "parameters": {"ifname": "brlan0", "output_pointer": "DEFAULT"}},
-        {"Case_ID": 3, "parameters": {"ifname": "erouter0", "output_pointer": "DEFAULT"}}
+        {"Case_ID": 1, "parameters": {"ifname": "eth1", "output_pointer": "DEFAULT"}},
+        {"Case_ID": 2, "parameters": {"ifname": "eth2", "output_pointer": "DEFAULT"}},
+        {"Case_ID": 3, "parameters": {"ifname": "eth3", "output_pointer": "DEFAULT"}}
       ],
       "expected_status": 0
     },
@@ -547,6 +547,57 @@
         {"Case_ID": 2, "parameters": {"ethPort": 4}}
       ],
       "expected_status": -1
+    }
+  },
+  "platform_hal_GetHardware": {
+    "columns": ["output_pointer"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "DEFAULT"}}
+      ],
+      "expected_status": 0,
+      "flash_size_mb": {"min": 1, "max": 8192}
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "NULL"}}
+      ],
+      "expected_status": -1,
+      "flash_size_mb": {"min": 1, "max": 8192}
+    }
+  },
+  "platform_hal_GetDeviceConfigStatus": {
+    "columns": ["output_pointer"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "DEFAULT"}}
+      ],
+      "expected_status": 0,
+      "accepted_values": ["WaitForImplement", "In Progress", "Complete", "OK"]
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "NULL"}}
+      ],
+      "expected_status": -1,
+      "accepted_values": ["WaitForImplement", "In Progress", "Complete", "OK"]
+    }
+  },
+  "platform_hal_getFactoryCmVariant": {
+    "columns": ["output_pointer"],
+    "valid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "DEFAULT"}}
+      ],
+      "expected_status": 0,
+      "accepted_values": ["unknown", "pc20", "pc20genband", "pc15sip", "pc15mgcp"]
+    },
+    "invalid": {
+      "cases": [
+        {"Case_ID": 1, "parameters": {"output_pointer": "NULL"}}
+      ],
+      "expected_status": -1,
+      "accepted_values": ["unknown", "pc20", "pc20genband", "pc15sip", "pc15mgcp"]
     }
   }
 }
