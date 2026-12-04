@@ -22,7 +22,7 @@ pytestmark = [
 def platform_device_profile():
     """Load L2 capabilities and trusted expectations from one YAML file."""
     profile_path = (
-        Path(__file__).resolve().parents[3] / "configs" / "HUB6_profile.yml"
+        Path(__file__).resolve().parents[2] / "configs" / "HUB6_profile.yml"
     )
     try:
         with profile_path.open(encoding="utf-8") as stream:
@@ -1554,11 +1554,34 @@ def _linux_interface_stats(raft_env, platform_device_profile, ifname):
 
 
 @pytest.mark.feature(name="interface_stats")
-@pytest.mark.parametrize("ifname", ["eth1", "eth2", "eth3"])
-@pytest.mark.hal_case(
-    api="platform_hal_GetInterfaceStats",
-    case_type="valid",
-    case_id=1,
+@pytest.mark.parametrize(
+    "ifname",
+    [
+        pytest.param(
+            "eth1",
+            marks=pytest.mark.hal_case(
+                api="platform_hal_GetInterfaceStats",
+                case_type="valid",
+                case_id=1,
+            ),
+        ),
+        pytest.param(
+            "eth2",
+            marks=pytest.mark.hal_case(
+                api="platform_hal_GetInterfaceStats",
+                case_type="valid",
+                case_id=2,
+            ),
+        ),
+        pytest.param(
+            "eth3",
+            marks=pytest.mark.hal_case(
+                api="platform_hal_GetInterfaceStats",
+                case_type="valid",
+                case_id=3,
+            ),
+        ),
+    ],
 )
 def test_30_platform_get_interface_stats(
     raft_env,
