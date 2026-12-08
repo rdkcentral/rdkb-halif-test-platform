@@ -26,6 +26,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Typed HAL objects stay here; only text crosses IPC. */
 static platform_vl_status_t invalid_request(char *response, size_t capacity,
@@ -811,26 +819,37 @@ static INT call_GetPppUserName(const struct api_args *a, char *out, size_t cap)
         snprintf(out, cap, "value: %s\n", value);
     return rc;
 }
+static void ppp_clear(void *buffer, size_t length)
+{
+    volatile unsigned char *p = buffer;
+    while (length--)
+        *p++ = 0;
+}
+
 /* COMMAND GetPppPassword|?output-pointer */
 static INT call_GetPppPassword(const struct api_args *a, char *out, size_t cap)
 {
     const char *mode = arg(a, "output-pointer");
     CHAR value[256] = {0};
     CHAR *output = value;
-    INT rc;
+    INT rc = -1;
 
     /* Tokens select local pointers; no addresses cross IPC. */
     if (mode != NULL) {
         if (strcmp(mode, "NULL") == 0)
             output = NULL;
-        else if (strcmp(mode, "BUFFER") != 0)
-            return BAD_ARGS;
+        else if (strcmp(mode, "BUFFER") != 0) {
+            rc = BAD_ARGS;
+            goto cleanup;
+        }
     }
-
     /* Keep a valid capacity so the NULL case isolates pointer handling. */
     rc = platform_hal_GetPppPassword(output, (ULONG)sizeof(value));
     if (rc == RETURN_OK && output != NULL)
         snprintf(out, cap, "value: [REDACTED]\n");
+
+cleanup:
+    ppp_clear(value, sizeof(value));
     return rc;
 }
 

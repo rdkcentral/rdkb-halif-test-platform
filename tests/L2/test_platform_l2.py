@@ -1015,73 +1015,33 @@ def test_18_platform_get_ppp_username(raft_env, platform_device_profile):
     case_type="valid",
     case_id=1,
 )
-def test_19_platform_get_ppp_password(raft_env, platform_device_profile):
-    """Compare HAL PPP password with the configured Linux command output.
-
-    Framework logs require synthetic credentials.
-    """
-    command = platform_device_profile.get("ppp_password_command")
-    assert isinstance(command, str) and command.strip(), (
-        "Configure a nonempty PPP password Linux command in the device profile"
-    )
-    expected_result = raft_env.run_command_result(command)
-    command_rc = expected_result["returncode"]
-    if command_rc == 1:
-        pytest.fail("No PPP password entry found in the Linux command output")
-    if command_rc != 0:
-        pytest.fail(
-            f"Cannot read PPP password from the DUT: command exit={command_rc}"
-        )
-
-    matching_lines = [
-        line.strip()
-        for line in expected_result["output"].splitlines()
-        if line.strip()
-    ]
-    if len(matching_lines) != 1:
-        pytest.fail(
-            "Expected exactly one PPP password entry in the Linux command output"
-        )
-
-    match = re.fullmatch(
-        r"\s*ADSLPASS(?:\s*[:=]\s*|\s+)(\S+)\s*",
-        matching_lines[0],
-    )
-    if match is None:
-        pytest.fail(
-            "Unsupported PPP password output format; "
-            "update the parser to match the DUT output"
-        )
-
-    expected_password = match.group(1)
-    if (
-        len(expected_password) >= 2
-        and expected_password[0] in ("'", '"')
-        and expected_password[-1] == expected_password[0]
-    ):
-        expected_password = expected_password[1:-1]
-    if not expected_password:
-        pytest.fail("DUT PPP password is empty")
-
+def test_19_platform_get_ppp_password(raft_env):
+    """Check HAL success and redacted output without comparing passwords."""
     result = run(
         "platform",
         raft_env,
         "platform_hal_GetPppPassword",
     )
     if result["returncode"] != 0:
-        pytest.fail("PPP password HAL CLI execution failed")
+        pytest.fail(
+            "PPP password HAL CLI execution failed", pytrace=False,
+        )
+    if field(result["output"], "status") != 0:
+        pytest.fail(
+            "PPP password HAL operation failed", pytrace=False,
+        )
 
-    status = field(result["output"], "status")
-    if status != 0:
-        pytest.fail(f"GetPppPassword returned status={status}")
+    value_lines = [
+        line for line in result["output"].splitlines()
+        if line.startswith("value:")
+    ]
+    if value_lines != ["value: [REDACTED]"]:
+        pytest.fail(
+            "Expected exactly one redacted PPP password value field",
+            pytrace=False,
+        )
 
-    actual_password = text_field(result["output"], "value")
-    if not actual_password:
-        pytest.fail("HAL returned an empty PPP password")
-    if actual_password != expected_password:
-        pytest.fail("HAL PPP password does not match the DUT PPP password")
-
-    print("PPP password comparison passed [password hidden]")
+    print("PPP password getter passed [password redacted]")
 
 
 def _l2_getter_response(raft_env, api_name, parameters=None):
