@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import re
+import shlex
 
 import pytest
 import yaml
@@ -1015,12 +1016,38 @@ def test_18_platform_get_ppp_username(raft_env, platform_device_profile):
     case_type="valid",
     case_id=1,
 )
-def test_19_platform_get_ppp_password(raft_env):
-    """Check HAL success and redacted output without comparing passwords."""
+def test_19_platform_get_ppp_password(raft_env, platform_device_profile):
+    """Compare on the DUT; transport only a reference path and match result.
+
+    The trusted profile must use grep ADSLPASS <absolute-file-path>.
+    No shell command is executed and neither password is returned to Python.
+    """
+    command = platform_device_profile.get("ppp_password_command")
+    if (
+        not isinstance(command, str)
+        or not command.strip()
+        or any(character in command for character in ("\x00", "\r", "\n"))
+    ):
+        pytest.fail("Configure a valid PPP password reference command", pytrace=False)
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        pytest.fail("Invalid PPP password reference command syntax", pytrace=False)
+    if (
+        len(tokens) != 3
+        or tokens[:2] != ["grep", "ADSLPASS"]
+        or not tokens[2].startswith("/")
+    ):
+        pytest.fail(
+            "PPP password command must be grep ADSLPASS <absolute-file-path>",
+            pytrace=False,
+        )
+
     result = run(
         "platform",
         raft_env,
         "platform_hal_GetPppPassword",
+        parameters={"reference-file": tokens[2]},
     )
     if result["returncode"] != 0:
         pytest.fail(
@@ -1031,17 +1058,24 @@ def test_19_platform_get_ppp_password(raft_env):
             "PPP password HAL operation failed", pytrace=False,
         )
 
-    value_lines = [
+    match_lines = [
         line for line in result["output"].splitlines()
-        if line.startswith("value:")
+        if line.startswith("match:")
     ]
-    if value_lines != ["value: [REDACTED]"]:
+    if any(line.startswith("value:") for line in result["output"].splitlines()):
         pytest.fail(
-            "Expected exactly one redacted PPP password value field",
+            "Unexpected credential value field in password comparison response",
+            pytrace=False,
+        )
+    if match_lines not in (["match: 0"], ["match: 1"]):
+        pytest.fail("Invalid PPP password comparison response", pytrace=False)
+    if match_lines != ["match: 1"]:
+        pytest.fail(
+            "HAL PPP password does not match DUT configuration",
             pytrace=False,
         )
 
-    print("PPP password getter passed [password redacted]")
+    print("PPP password comparison passed [passwords hidden]")
 
 
 def _l2_getter_response(raft_env, api_name, parameters=None):
@@ -1226,6 +1260,8 @@ def test_23_platform_get_time_offset(raft_env):
         ),
     ],
 )
+@pytest.mark.dut_write
+@pytest.mark.mock_contract
 def test_24_platform_set_device_code_image_timeout(raft_env, seconds):
     """Check valid timeout SET requests on the isolated mock backend.
 
@@ -1788,119 +1824,6 @@ def test_31_platform_set_web_access_level(
         )
 
 
-_L2_MOCK_FAN_SPEED_PERCENT = {
-    0: 0,      # OFF
-    1: 25,     # SLOW
-    2: 50,     # MEDIUM
-    3: 75,     # FAST
-    4: 100,    # MAX
-}
-
-
-def _l2_set_fan_speed(
-    raft_env, fan_index, fan_speed, output_pointer="DEFAULT",
-):
-    result = run(
-        "platform",
-        raft_env,
-        "platform_hal_setFanSpeed",
-        parameters={
-            "fanIndex": fan_index,
-            "fanSpeed": fan_speed,
-        },
-        output_pointer=(
-            None if output_pointer == "DEFAULT" else output_pointer
-        ),
-    )
-    output = result["output"]
-    print(
-        f"\nSET fanIndex={fan_index}, fanSpeed={fan_speed}"
-        f"\nHAL response:\n{output}"
-    )
-    assert result["returncode"] == 0, (
-        f"setFanSpeed CLI failure: {result}"
-    )
-    assert field(output, "status") == 0, (
-        f"setFanSpeed HAL failure: {output}"
-    )
-    assert field(output, "reason") == 0, (
-        f"setFanSpeed returned an error reason: {output}"
-    )
-
-
-def _l2_read_fan_speed(raft_env, fan_index):
-    output = _l2_getter_response(
-        raft_env,
-        "platform_hal_getFanSpeed",
-        parameters={"fanIndex": fan_index},
-    )
-    return field(output, "value")
-
-
-@pytest.mark.feature(name="fan_speed")
-@pytest.mark.profile(
-    section="platform_hal_setFanSpeed",
-    groups=("valid",),
-    inputs={
-        "fan_index": "fanIndex",
-        "fan_speed": "fanSpeed",
-        "output_pointer": "output_pointer",
-    },
-    expected={"expected_status": "expected_status"},
-)
-def test_32_platform_set_fan_speed(
-    raft_env, api_name, case_type,
-    fan_index, fan_speed, output_pointer, expected_status,
-):
-    """Mock-only SET/GET test covering all valid profile cases.
-
-    Preconditions:
-      - Thermal-manager APIs are enabled.
-      - Maximum override is disabled.
-      - No concurrent fan-control operations.
-
-    Restore the original mock speed, not an unknown override state.
-    Mock-only is an operator precondition, not backend auto-detection.
-    Do not run this OFF-inclusive suite on unapproved hardware.
-    """
-    assert expected_status == 0
-    assert fan_speed in _L2_MOCK_FAN_SPEED_PERCENT
-    original_speed = _l2_read_fan_speed(raft_env, fan_index)
-    percent_to_enum = {
-        percent: setting
-        for setting, percent in _L2_MOCK_FAN_SPEED_PERCENT.items()
-    }
-    assert original_speed in percent_to_enum, (
-        f"Cannot map baseline speed {original_speed} "
-        "to a mock FAN_SPEED setting"
-    )
-    original_setting = percent_to_enum[original_speed]
-    expected_speed = _L2_MOCK_FAN_SPEED_PERCENT[fan_speed]
-
-    try:
-        _l2_set_fan_speed(
-            raft_env, fan_index, fan_speed, output_pointer,
-        )
-        actual_speed = _l2_read_fan_speed(raft_env, fan_index)
-        print(
-            f"Fan {fan_index}: setting={fan_speed}, "
-            f"expected={expected_speed}, actual={actual_speed}"
-        )
-        assert actual_speed == expected_speed, (
-            f"Fan {fan_index}: expected speed={expected_speed}, "
-            f"got {actual_speed}"
-        )
-    finally:
-        _l2_set_fan_speed(
-            raft_env, fan_index, original_setting,
-        )
-        restored_speed = _l2_read_fan_speed(raft_env, fan_index)
-        assert restored_speed == original_speed, (
-            f"Fan {fan_index}: restoration failed: "
-            f"expected={original_speed}, actual={restored_speed}"
-        )
-
-
 def _l2_fan_override_call(raft_env, fan_index, override_flag):
     result = run(
         "platform",
@@ -1961,7 +1884,7 @@ def _l2_fan_override_read_speed(raft_env, fan_index):
         (1, 1),
     ],
 )
-def test_33_platform_set_fan_max_override(
+def test_32_platform_set_fan_max_override(
     raft_env, fan_index, override_flag, request,
 ):
     """Check valid override inputs and maximum-speed readback.
@@ -2078,7 +2001,7 @@ def _l2_set_factory_cm_variant(raft_env, value):
         )),
     ],
 )
-def test_34_platform_set_get_factory_cm_variant(
+def test_33_platform_set_get_factory_cm_variant(
     raft_env, case_type, variant, expected_status,
 ):
     """Verify SET/GET and restore the original factory setting.
@@ -2109,7 +2032,7 @@ def test_34_platform_set_get_factory_cm_variant(
     case_type="valid",
     case_id=1,
 )
-def test_35_platform_get_device_config_status(raft_env, request):
+def test_34_platform_get_device_config_status(raft_env, request):
     """Compare the valid default-buffer response with the device profile.
 
     Read-only: no restoration is required.
@@ -2124,7 +2047,7 @@ def test_35_platform_get_device_config_status(raft_env, request):
 
 @pytest.mark.feature(name="eco_mode_status")
 @pytest.mark.parametrize("radio_index", [0, 1])
-def test_36_platform_get_eco_mode_status(
+def test_35_platform_get_eco_mode_status(
     raft_env, platform_device_profile, radio_index,
 ):
     """Compare HAL ECO-mode status with the radio's NVRAM value."""

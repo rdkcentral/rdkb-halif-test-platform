@@ -31,6 +31,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -826,11 +827,104 @@ static void ppp_clear(void *buffer, size_t length)
         *p++ = 0;
 }
 
-/* COMMAND GetPppPassword|?output-pointer */
+/*
+ * Trusted test-control interface: reference-file must identify an independent
+ * regular DUT configuration file. Never return its contents or HAL credentials.
+ * This supports the profile's grep "ADSLPASS" <file> without executing a shell.
+ */
+static int ppp_read_reference(const char *path, char *password, size_t capacity)
+{
+    char text[4096] = {0};
+    char *save = NULL, *line;
+    struct stat info;
+    size_t used = 0;
+    int fd = -1, records = 0, success = 0;
+
+    if (path == NULL || path[0] != '/')
+        goto cleanup;
+    fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode))
+        goto cleanup;
+    for (;;) {
+        ssize_t count;
+        if (used == sizeof(text) - 1)
+            goto cleanup;
+        count = read(fd, text + used, sizeof(text) - 1 - used);
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            goto cleanup;
+        }
+        if (count == 0)
+            break;
+        if (memchr(text + used, '\0', (size_t)count) != NULL)
+            goto cleanup;
+        used += (size_t)count;
+    }
+
+    for (line = strtok_r(text, "\r\n", &save); line != NULL;
+         line = strtok_r(NULL, "\r\n", &save)) {
+        char *p = line, *end;
+        size_t length, i;
+        int separated = 0, quoted = 0;
+        /* Reject ambiguous grep matches rather than silently choosing one. */
+        if (strstr(line, "ADSLPASS") == NULL)
+            continue;
+        if (++records != 1)
+            goto cleanup;
+        while (isspace((unsigned char)*p))
+            ++p;
+        if (strncmp(p, "ADSLPASS", 8) != 0)
+            goto cleanup;
+        p += 8;
+        while (isspace((unsigned char)*p)) {
+            separated = 1;
+            ++p;
+        }
+        if (*p == '=' || *p == ':') {
+            ++p;
+            while (isspace((unsigned char)*p))
+                ++p;
+        } else if (!separated) {
+            goto cleanup;
+        }
+        end = p + strlen(p);
+        while (end > p && isspace((unsigned char)end[-1]))
+            --end;
+        length = (size_t)(end - p);
+        if (length && (p[0] == '\'' || p[0] == '"')) {
+            if (length < 2 || end[-1] != p[0])
+                goto cleanup;
+            quoted = 1;
+            ++p;
+            length -= 2;
+        }
+        if (length == 0 || length >= capacity)
+            goto cleanup;
+        for (i = 0; i < length; ++i)
+            if (!quoted && isspace((unsigned char)p[i]))
+                goto cleanup;
+        memcpy(password, p, length);
+        password[length] = '\0';
+    }
+    success = records == 1;
+
+cleanup:
+    if (fd >= 0)
+        close(fd);
+    ppp_clear(text, sizeof(text));
+    if (!success)
+        ppp_clear(password, capacity);
+    return success;
+}
+
+/* COMMAND GetPppPassword|?output-pointer ?reference-file */
 static INT call_GetPppPassword(const struct api_args *a, char *out, size_t cap)
 {
     const char *mode = arg(a, "output-pointer");
+    const char *reference_file = arg(a, "reference-file");
     CHAR value[256] = {0};
+    char expected[256] = {0};
     CHAR *output = value;
     INT rc = -1;
 
@@ -843,13 +937,29 @@ static INT call_GetPppPassword(const struct api_args *a, char *out, size_t cap)
             goto cleanup;
         }
     }
+    if (reference_file != NULL &&
+        (output == NULL || reference_file[0] != '/')) {
+        rc = BAD_ARGS;
+        goto cleanup;
+    }
     /* Keep a valid capacity so the NULL case isolates pointer handling. */
     rc = platform_hal_GetPppPassword(output, (ULONG)sizeof(value));
-    if (rc == RETURN_OK && output != NULL)
+    if (rc != RETURN_OK || output == NULL)
+        goto cleanup;
+    if (reference_file == NULL) {
         snprintf(out, cap, "value: [REDACTED]\n");
+        goto cleanup;
+    }
+    if (memchr(value, '\0', sizeof(value)) == NULL || value[0] == '\0' ||
+        !ppp_read_reference(reference_file, expected, sizeof(expected))) {
+        rc = -1;
+        goto cleanup;
+    }
+    snprintf(out, cap, "match: %d\n", strcmp(value, expected) == 0);
 
 cleanup:
     ppp_clear(value, sizeof(value));
+    ppp_clear(expected, sizeof(expected));
     return rc;
 }
 
@@ -1793,7 +1903,7 @@ static const struct api_entry api_entries[] = {
     {"platform_hal_getCMTSMac","?output-pointer",call_getCMTSMac},
     {"platform_hal_GetCPUSpeed","?output-pointer",call_GetCPUSpeed},
     {"platform_hal_GetPppUserName","?output-pointer",call_GetPppUserName},
-    {"platform_hal_GetPppPassword","?output-pointer",call_GetPppPassword},
+    {"platform_hal_GetPppPassword","?output-pointer ?reference-file",call_GetPppPassword},
 #ifdef VTS_PLATFORM_HAS_QOS_APPLY
     {"platform_hal_qos_apply", "src_mac ip_version src_ip dest_ip dest_port protocol dscp_value ?src_port ?params", call_qos_apply},
 #endif
