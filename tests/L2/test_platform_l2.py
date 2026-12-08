@@ -630,6 +630,7 @@ def _webui_timeout_call(raft_env, api_name, value=None):
         ),
     ],
 )
+@pytest.mark.dut_write
 def test_13_platform_set_webui_timeout(raft_env, timeout_value):
     """Verify HAL SET/GET consistency, not browser session expiration.
 
@@ -711,6 +712,7 @@ def _reset_count_call(raft_env, api_name, flag=None):
         ),
     ],
 )
+@pytest.mark.dut_write
 def test_14_platform_clear_reset_count(raft_env, clear_flag):
     """L2-012: FALSE preserves the count; TRUE clears it.
 
@@ -1473,6 +1475,7 @@ def _l2_set_led(raft_env, api_name, value, expected_status):
     inputs={"p_value": "pValue"},
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_28_platform_set_led(
     raft_env, api_name, case_type, p_value, expected_status, request,
 ):
@@ -1768,6 +1771,7 @@ def _l2_web_access_value(
     },
     expected={"expected_status": "expected_status"},
 )
+@pytest.mark.dut_write
 def test_31_platform_set_web_access_level(
     raft_env, api_name, case_type,
     user_index, if_index, access_level, expected_status,
@@ -1884,6 +1888,7 @@ def _l2_fan_override_read_speed(raft_env, fan_index):
         (1, 1),
     ],
 )
+@pytest.mark.dut_write
 def test_32_platform_set_fan_max_override(
     raft_env, fan_index, override_flag, request,
 ):
@@ -2001,6 +2006,7 @@ def _l2_set_factory_cm_variant(raft_env, value):
         )),
     ],
 )
+@pytest.mark.dut_write
 def test_33_platform_set_get_factory_cm_variant(
     raft_env, case_type, variant, expected_status,
 ):
