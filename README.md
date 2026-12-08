@@ -11,11 +11,12 @@ The platform component provides L1 and L2 test coverage for platform HAL APIs.
 |---|---|
 | `run_tests.py` | Main Python test-runner entry point |
 | `build.sh` | Creates `.venv`, obtains Python RAFT, and installs Python dependencies |
-| `configs/settings.py` | Registers the `platform` component and its executable, socket, and profile paths |
+| `configs/platform_settings.py` | Registers the `platform` component and its executable, socket, and profile paths |
 | `configs/platform_hal.json` | Default profile containing profile-driven platform HAL test cases |
-| `configs/device.yml` | Example RAFT device configuration |
+| `configs/device.yml` | RAFT device configuration |
 | `tests/conftest.py` | Loads the shared controller and pytest plugins |
-| `tests/L1/test_l1_platformhal.py` | Platform L1 test cases |
+| `tests/L1/test_platform_l1.py` | Platform L1 test cases |
+| `tests/L2/test_platform_l2.py` | Platform L2 test cases |
 | `cli/platform_vl_cli.c` | Platform virtual-lab command-line client |
 | `dispatcher/src/platform_vl_main.c` | Shared CLI/server component descriptor and server entry point |
 | `dispatcher/src/vl_server.c` | Unix-socket server implementation |
@@ -98,13 +99,13 @@ Run a complete L1 set:
 
 ## 6. Test case execution flow
 
-In same-host mode, the runner starts `platform_vl` when it is not already responsive. The Python HAL test case sends the API request through `python_raft` and `vl_cli` to `platform_vl`, then to the platform HAL library.
+In same-host mode, the runner starts `platform_vl` when it is not already responsive. The Python HAL test case sends the API request through `python_raft` and `platform_vl_cli` to `platform_vl`, then to the platform HAL library.
 
 ```mermaid
 sequenceDiagram
     participant Test as Python HAL test case
     participant RAFT as python_raft
-    participant CLI as vl_cli
+    participant CLI as platform_vl_cli
     participant Server as platform_vl
     participant HAL as platform HAL library
 
@@ -121,10 +122,10 @@ sequenceDiagram
 In simple terms, the flow works as follows:
 
 - The Python HAL test case passes the API name and input values to `python_raft`.
-- `python_raft` executes `vl_cli`.
-- `vl_cli` sends the request to `platform_vl`.
+- `python_raft` executes `platform_vl_cli`.
+- `platform_vl_cli` sends the request to `platform_vl`.
 - `platform_vl` calls the platform HAL library.
-- The HAL library returns status and output values through `platform_vl`, `vl_cli`, and `python_raft`.
+- The HAL library returns status and output values through `platform_vl`, `platform_vl_cli`, and `python_raft`.
 - The Python HAL test case verifies the returned result.
 
 ## 7. Profile-driven and static testcase flow
