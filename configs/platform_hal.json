@@ -456,14 +456,14 @@
     "columns": ["ethPort", "output_pointer"],
     "valid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ethPort": 0, "output_pointer": "DEFAULT"}},
+        {"Case_ID": 1, "parameters": {"ethPort": 1, "output_pointer": "DEFAULT"}},
         {"Case_ID": 2, "parameters": {"ethPort": 2, "output_pointer": "DEFAULT"}}
       ],
       "expected_status": 0
     },
     "invalid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ethPort": 0, "output_pointer": "NULL"}},
+        {"Case_ID": 1, "parameters": {"ethPort": 1, "output_pointer": "NULL"}},
         {"Case_ID": 2, "parameters": {"ethPort": 3, "output_pointer": "NULL"}},
         {"Case_ID": 3, "parameters": {"ethPort": -1, "output_pointer": "DEFAULT"}}
       ],
@@ -474,14 +474,14 @@
     "columns": ["ethPort", "output_pointer"],
     "valid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ethPort": 0, "output_pointer": "DEFAULT"}},
+        {"Case_ID": 1, "parameters": {"ethPort": 1, "output_pointer": "DEFAULT"}},
         {"Case_ID": 3, "parameters": {"ethPort": 2, "output_pointer": "DEFAULT"}}
       ],
       "expected_status": 0
     },
     "invalid": {
       "cases": [
-        {"Case_ID": 1, "parameters": {"ethPort": 0, "output_pointer": "NULL"}},
+        {"Case_ID": 1, "parameters": {"ethPort": 1, "output_pointer": "NULL"}},
         {"Case_ID": 2, "parameters": {"ethPort": 3, "output_pointer": "NULL"}},
         {"Case_ID": 3, "parameters": {"ethPort": -1, "output_pointer": "DEFAULT"}}
       ],
