@@ -2,6 +2,7 @@
 
 from decimal import Decimal, InvalidOperation
 import json
+import math
 from pathlib import Path
 import re
 
@@ -22,7 +23,7 @@ pytestmark = [
 def platform_device_profile():
     """Load L2 capabilities and trusted expectations from one YAML file."""
     profile_path = (
-        Path(__file__).resolve().parents[2] / "configs" / "HUB6_profile.yml"
+        Path(__file__).resolve().parents[3] / "configs" / "HUB6_profile.yml"
     )
     try:
         with profile_path.open(encoding="utf-8") as stream:
@@ -329,7 +330,66 @@ def _linux_memory_mib(raft_env, platform_device_profile, command_key):
     }
 
 
-def _check_memory_value(raft_env, api_name, expected_mib):
+def assert_memory_matches(
+    *,
+    api_name,
+    memory_kind,
+    actual_mib,
+    expected_mib,
+    absolute_tolerance_mib=None,
+    relative_tolerance=None,
+):
+    """Compare MiB values using calibrated tolerances only for free/used."""
+    if memory_kind not in {"total", "free", "used"}:
+        raise ValueError(f"Unsupported memory kind: {memory_kind!r}")
+
+    assert math.isfinite(actual_mib) and actual_mib >= 0, (
+        f"{api_name}: invalid HAL memory value: {actual_mib}"
+    )
+    assert math.isfinite(expected_mib) and expected_mib >= 0, (
+        f"{api_name}: invalid Linux memory value: {expected_mib}"
+    )
+    if memory_kind == "total":
+        assert actual_mib == expected_mib, (
+            f"{api_name}: total memory mismatch: "
+            f"HAL={actual_mib} MiB, Linux={expected_mib} MiB"
+        )
+        return
+
+    for suffix, value, maximum in (
+        ("absolute_tolerance_mib", absolute_tolerance_mib, None),
+        ("relative_tolerance", relative_tolerance, 1),
+    ):
+        key = f"{memory_kind}_memory_{suffix}"
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or value < 0
+            or (maximum is not None and value > maximum)
+        ):
+            pytest.fail(
+                f"Set platform.{key} to a calibrated finite non-negative "
+                "number in the device profile"
+                + (" (a fraction between 0 and 1)" if maximum else "")
+            )
+
+    allowed_difference = max(
+        absolute_tolerance_mib,
+        abs(expected_mib) * relative_tolerance,
+    )
+    difference = abs(actual_mib - expected_mib)
+    assert difference <= allowed_difference, (
+        f"{api_name}: {memory_kind} memory mismatch: "
+        f"HAL={actual_mib} MiB, Linux={expected_mib} MiB, "
+        f"difference={difference:.3f} MiB, "
+        f"allowed={allowed_difference:.3f} MiB"
+    )
+
+
+def _check_memory_value(
+    raft_env, api_name, expected_mib, *, memory_kind="total",
+    absolute_tolerance_mib=None, relative_tolerance=None,
+):
     """Compare a HAL memory value with the calculated Linux expectation."""
     hal_result = run("platform", raft_env, api_name)
     output = hal_result["output"]
@@ -349,12 +409,13 @@ def _check_memory_value(raft_env, api_name, expected_mib):
     actual_mib = field(output, "value")
     print(f"Actual HAL memory: {actual_mib} MiB")
 
-    assert actual_mib >= 0, (
-        f"{api_name}: negative memory value: {actual_mib}"
-    )
-    assert actual_mib == expected_mib, (
-        f"{api_name}: memory mismatch: "
-        f"expected={expected_mib} MiB, actual={actual_mib} MiB"
+    assert_memory_matches(
+        api_name=api_name,
+        memory_kind=memory_kind,
+        actual_mib=actual_mib,
+        expected_mib=expected_mib,
+        absolute_tolerance_mib=absolute_tolerance_mib,
+        relative_tolerance=relative_tolerance,
     )
 
 
@@ -397,6 +458,13 @@ def test_10_platform_get_free_memory_size(
         raft_env,
         "platform_hal_GetFreeMemorySize",
         memory["free"],
+        memory_kind="free",
+        absolute_tolerance_mib=platform_device_profile.get(
+            "free_memory_absolute_tolerance_mib"
+        ),
+        relative_tolerance=platform_device_profile.get(
+            "free_memory_relative_tolerance"
+        ),
     )
 
 
@@ -408,10 +476,8 @@ def test_10_platform_get_free_memory_size(
 def test_11_platform_get_used_memory_size(
     raft_env, platform_device_profile,
 ):
-    """Compare HAL used memory with Linux using a script-local tolerance."""
+    """Compare HAL used memory with Linux using calibrated profile limits."""
     api_name = "platform_hal_GetUsedMemorySize"
-    # Set a measured, agreed DUT limit. Zero retains strict comparison.
-    tolerance_mib = 0
     memory = _linux_memory_mib(
         raft_env,
         platform_device_profile,
@@ -436,15 +502,17 @@ def test_11_platform_get_used_memory_size(
         f"{api_name}: used memory outside Linux total-memory bounds: "
         f"used={actual_mib} MiB, total={memory['total']} MiB"
     )
-    difference_mib = abs(actual_mib - expected_mib)
-    print(f"Linux used memory: {expected_mib} MiB")
-    print(f"HAL used memory: {actual_mib} MiB")
-    print(f"Difference: {difference_mib} MiB")
-    print(f"Allowed tolerance: {tolerance_mib} MiB")
-    assert difference_mib <= tolerance_mib, (
-        f"{api_name}: used-memory mismatch: "
-        f"Linux={expected_mib} MiB, HAL={actual_mib} MiB, "
-        f"difference={difference_mib} MiB, allowed={tolerance_mib} MiB"
+    assert_memory_matches(
+        api_name=api_name,
+        memory_kind="used",
+        actual_mib=actual_mib,
+        expected_mib=expected_mib,
+        absolute_tolerance_mib=platform_device_profile.get(
+            "used_memory_absolute_tolerance_mib"
+        ),
+        relative_tolerance=platform_device_profile.get(
+            "used_memory_relative_tolerance"
+        ),
     )
 
 
