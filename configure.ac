@@ -165,9 +165,17 @@ AS_IF([test -n "$PLATFORM_HAL_SYMBOLS"], [
     AS_IF([test -z "$NM_TOOL" || test "$NM_TOOL" = :],
         [AC_MSG_ERROR([PLATFORM_HAL_SYMBOLS requires NM_TOOL or NM])])
     vts_library_arg=$(vts_quote "$PLATFORM_HAL_LIB")
-    vts_exports=$(eval "$NM_TOOL -D --defined-only $vts_library_arg" 2>/dev/null) ||
-        vts_exports=$(eval "$NM_TOOL -g --defined-only $vts_library_arg" 2>/dev/null) ||
-        AC_MSG_ERROR([cannot inspect BSP platform HAL exports with NM_TOOL])
+    case "$PLATFORM_HAL_LIB" in
+        *.a)
+            vts_exports=$(eval "$NM_TOOL -g --defined-only $vts_library_arg" 2>/dev/null) ||
+                AC_MSG_ERROR([cannot inspect BSP platform HAL exports with NM_TOOL])
+            ;;
+        *)
+            vts_exports=$(eval "$NM_TOOL -D --defined-only $vts_library_arg" 2>/dev/null) ||
+                vts_exports=$(eval "$NM_TOOL -g --defined-only $vts_library_arg" 2>/dev/null) ||
+                AC_MSG_ERROR([cannot inspect BSP platform HAL exports with NM_TOOL])
+            ;;
+    esac
     vts_export_names=$(printf '%s\n' "$vts_exports" | awk '{print $NF}' | sed 's/@.*//')
     vts_saved_IFS=$IFS
     IFS=';'
@@ -245,4 +253,5 @@ AC_SUBST([PLATFORM_HAL_LIBS])
 AC_SUBST([PLATFORM_SERVER_DEFINITIONS])
 AC_CONFIG_FILES([Makefile])
 AC_OUTPUT
- 
+
+
